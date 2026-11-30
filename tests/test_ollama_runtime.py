@@ -330,3 +330,250 @@ async def test_streaming_http_error_reads_error_body() -> None:
     await provider.close()
     assert exc_info.value.status_code == 400
     assert "bad model" in str(exc_info.value)
+@pytest.mark.asyncio
+async def test_ollama_cloud_model_uses_primary_base_url() -> None:
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["host"] = request.url.host
+        seen["path"] = request.url.path
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-cloud",
+                "created": 123,
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4},
+            },
+        )
+
+    provider = OllamaProvider(base_url="http://ollama.test", local_base_url="http://gpu.test")
+    provider._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    response = await provider.chat_completion(
+        ChatRequest(
+            model=None,
+            messages=[ChatMessage(role="user", content="hello")],
+        ),
+        "kimi-k3.1-pro:cloud",
+    )
+
+    await provider.close()
+    assert seen["host"] == "ollama.test"
+    assert seen["path"] == "/v1/chat/completions"
+    assert response.id == "chatcmpl-cloud"
+
+
+@pytest.mark.asyncio
+async def test_ollama_local_model_uses_local_base_url() -> None:
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["host"] = request.url.host
+        seen["path"] = request.url.path
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-local",
+                "created": 123,
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4},
+            },
+        )
+
+    provider = OllamaProvider(
+        base_url="http://ollama.test/v1",
+        local_base_url="http://gpu.test:11434",
+    )
+    provider._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    response = await provider.chat_completion(
+        ChatRequest(
+            model=None,
+            messages=[ChatMessage(role="user", content="hello")],
+        ),
+        "qwen2.5-coder:3b",
+    )
+
+    await provider.close()
+    assert seen["host"] == "gpu.test"
+    assert seen["path"] == "/v1/chat/completions"
+    assert response.id == "chatcmpl-local"
+
+
+@pytest.mark.asyncio
+async def test_ollama_local_model_stream_uses_local_base_url() -> None:
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["host"] = request.url.host
+        seen["path"] = request.url.path
+        chunk = {
+            "id": "chatcmpl-stream",
+            "created": 123,
+            "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": None}],
+        }
+        return httpx.Response(
+            200,
+            content=f'data: {json.dumps(chunk)}\ndata: [DONE]\n\n',
+            headers={"content-type": "text/event-stream"},
+        )
+
+    provider = OllamaProvider(base_url="http://ollama.test", local_base_url="http://gpu.test")
+    provider._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    chunks = [
+        chunk
+        async for chunk in provider.stream_completion(
+            ChatRequest(
+                model=None,
+                messages=[ChatMessage(role="user", content="hello")],
+            ),
+            "qwen2.5-coder:3b",
+        )
+    ]
+
+    await provider.close()
+    assert seen["host"] == "gpu.test"
+    assert seen["path"] == "/v1/chat/completions"
+    assert chunks
+
+
+@pytest.mark.asyncio
+async def test_ollama_local_model_embeddings_use_local_base_url() -> None:
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["host"] = request.url.host
+        seen["path"] = request.url.path
+        return httpx.Response(
+            200,
+            json={"embeddings": [[0.1, 0.2]], "prompt_eval_count": 2},
+        )
+
+    provider = OllamaProvider(base_url="http://ollama.test", local_base_url="http://gpu.test")
+    provider._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    vectors, prompt_tokens = await provider.embeddings(
+        model="embeddinggemma:latest",
+        inputs=["first"],
+    )
+
+    await provider.close()
+    assert seen["host"] == "gpu.test"
+    assert seen["path"] == "/api/embed"
+    assert vectors == [[0.1, 0.2]]
+    assert prompt_tokens == 2
+
+
+@pytest.mark.asyncio
+async def test_ollama_cloud_model_embeddings_use_primary_base_url() -> None:
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["host"] = request.url.host
+        return httpx.Response(200, json={"embeddings": [[0.1]], "prompt_eval_count": 1})
+
+    provider = OllamaProvider(base_url="http://ollama.test", local_base_url="http://gpu.test")
+    provider._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    await provider.embeddings(model="some-model:cloud", inputs=["first"])
+
+    await provider.close()
+    assert seen["host"] == "ollama.test"
+
+
+@pytest.mark.asyncio
+async def test_ollama_without_local_base_url_uses_primary_for_everything() -> None:
+    seen: set[str] = set()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.add(request.url.host)
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-any",
+                "created": 123,
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4},
+            },
+        )
+
+    provider = OllamaProvider(base_url="http://ollama.test")
+    provider._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    for model in ("kimi-k3.1-pro:cloud", "qwen2.5-coder:3b"):
+        await provider.chat_completion(
+            ChatRequest(
+                model=None,
+                messages=[ChatMessage(role="user", content="hello")],
+            ),
+            model,
+        )
+
+    await provider.close()
+    assert seen == {"ollama.test"}
+
+
+@pytest.mark.asyncio
+async def test_ollama_local_connection_error_mentions_local_endpoint() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("boom", request=request)
+
+    provider = OllamaProvider(base_url="http://ollama.test", local_base_url="http://gpu.test")
+    provider._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    with pytest.raises(ProviderError) as exc_info:
+        await provider.chat_completion(
+            ChatRequest(
+                model=None,
+                messages=[ChatMessage(role="user", content="hello")],
+            ),
+            "qwen2.5-coder:3b",
+        )
+
+    await provider.close()
+    assert "gpu.test" in str(exc_info.value)
+
+
+def test_runtime_builds_ollama_with_local_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLMROUTER_PROVIDERS__OLLAMA__LOCAL_BASE_URL", "http://gpu.test:11434")
+    registry = load_model_registry("config/models.example.yaml")
+    providers = build_providers(Settings(), registry)
+    provider = providers[Provider.OLLAMA]
+
+    assert provider._local_base_url == "http://gpu.test:11434/v1"
+    assert provider._resolve_base_url("qwen2.5-coder:3b") == "http://gpu.test:11434/v1"
+    assert provider._resolve_base_url("kimi-k3.1-pro:cloud") == "http://localhost:11434/v1"
+
+
+def test_runtime_config_loads_local_base_url_from_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LLMROUTER_PROVIDERS__OLLAMA__LOCAL_BASE_URL", "http://gpu.test:11434")
+    settings = Settings()
+
+    assert settings.providers.ollama.local_base_url == "http://gpu.test:11434"
+    assert settings.providers.ollama.base_url == "http://localhost:11434"
+
+
+def test_runtime_default_local_base_url_is_none() -> None:
+    assert Settings().providers.ollama.local_base_url is None

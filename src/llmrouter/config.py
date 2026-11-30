@@ -53,6 +53,13 @@ class ProviderConfig(BaseModel):
     base_url: str | None = None
     timeout: float = 120.0
     max_retries: int = 3
+    local_base_url: str | None = Field(
+        default=None,
+        description=(
+            "Optional secondary base URL for non-cloud models "
+            "(e.g. the LAN GPU Ollama server)."
+        ),
+    )
 
 
 class ProvidersConfig(BaseModel):

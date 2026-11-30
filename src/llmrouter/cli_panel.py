@@ -1563,6 +1563,7 @@ def _build_ranker_provider(settings: Settings, provider: Provider) -> BaseProvid
             base_url=settings.providers.ollama.base_url,
             timeout=settings.providers.ollama.timeout,
             max_retries=settings.providers.ollama.max_retries,
+            local_base_url=settings.providers.ollama.local_base_url,
         )
     if provider == Provider.OPENAI:
         api_key = resolve_api_key(settings.providers.openai, "OPENAI_API_KEY")

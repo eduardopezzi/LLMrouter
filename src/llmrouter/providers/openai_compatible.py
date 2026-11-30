@@ -17,9 +17,20 @@ _logger = get_logger("llmrouter.provider")
 class OpenAICompatibleProvider(BaseProvider):
     """Base for providers that expose an OpenAI-compatible chat API."""
 
+    def _chat_base_url(self, model: str) -> str | None:
+        """Return the base URL used for a chat/stream/probe call.
+
+        Defaults to the provider's own ``base_url``.  Subclasses that route
+        models to different endpoints (e.g. Ollama cloud vs. local) override
+        this hook so the URL is resolved per call without mutating shared
+        state — safe under concurrent requests.
+        """
+        return self._base_url
+
     async def chat_completion(self, request: ChatRequest, model: str) -> ChatResponse:
         payload = self._build_payload(request, model, stream=False)
-        url = f"{self._base_url}/chat/completions"
+        base_url = self._chat_base_url(model)
+        url = f"{base_url}/chat/completions"
         _logger.debug(
             "%s → POST %s | model=%s, messages=%d",
             self._name,
@@ -42,7 +53,7 @@ class OpenAICompatibleProvider(BaseProvider):
                 (time.perf_counter() - started) * 1000,
             )
             raise RetryableProviderError(
-                f"Could not connect to {self._name} at {self._base_url}: {exc}",
+                f"Could not connect to {self._name} at {base_url}: {exc}",
                 status_code=503,
                 provider=self._name,
             ) from exc
@@ -84,7 +95,8 @@ class OpenAICompatibleProvider(BaseProvider):
         self, request: ChatRequest, model: str
     ) -> AsyncIterator[dict[str, object]]:
         payload = self._build_payload(request, model, stream=True)
-        url = f"{self._base_url}/chat/completions"
+        base_url = self._chat_base_url(model)
+        url = f"{base_url}/chat/completions"
         _logger.debug(
             "%s → POST (stream) %s | model=%s, messages=%d",
             self._name,
@@ -133,7 +145,7 @@ class OpenAICompatibleProvider(BaseProvider):
             return
         except httpx.ConnectError as exc:
             raise RetryableProviderError(
-                f"Could not connect to {self._name} at {self._base_url}: {exc}",
+                f"Could not connect to {self._name} at {base_url}: {exc}",
                 status_code=503,
                 provider=self._name,
             ) from exc
@@ -187,7 +199,8 @@ class OpenAICompatibleProvider(BaseProvider):
         payload = self._build_payload(probe_request, model, stream=False)
         # Force ``max_tokens=k`` even if the caller passed a higher value.
         payload["max_tokens"] = k
-        url = f"{self._base_url}/chat/completions"
+        base_url = self._chat_base_url(model)
+        url = f"{base_url}/chat/completions"
         _logger.debug(
             "%s → POST (probe) %s | model=%s k=%d",
             self._name,
@@ -204,7 +217,7 @@ class OpenAICompatibleProvider(BaseProvider):
             response.raise_for_status()
         except httpx.ConnectError as exc:
             raise RetryableProviderError(
-                f"Could not connect to {self._name} at {self._base_url}: {exc}",
+                f"Could not connect to {self._name} at {base_url}: {exc}",
                 status_code=503,
                 provider=self._name,
             ) from exc

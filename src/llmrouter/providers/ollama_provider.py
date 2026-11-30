@@ -9,9 +9,17 @@ import httpx
 from llmrouter.providers.base import ProviderError, RetryableProviderError
 from llmrouter.providers.openai_compatible import OpenAICompatibleProvider
 
+CLOUD_MODEL_SUFFIX = ":cloud"
+
 
 class OllamaProvider(OpenAICompatibleProvider):
-    """Provider for a local Ollama server."""
+    """Provider for a local Ollama server.
+
+    Cloud models (``*:cloud``) are served by ``base_url`` (the Ollama that holds
+    the cloud account).  When ``local_base_url`` is set, every other model is
+    routed to that second Ollama (for example a GPU box on the LAN).  Without
+    ``local_base_url`` everything goes through ``base_url`` as before.
+    """
 
     DEFAULT_BASE_URL = "http://localhost:11434/v1"
 
@@ -21,11 +29,9 @@ class OllamaProvider(OpenAICompatibleProvider):
         base_url: str | None = None,
         timeout: float = 120.0,
         max_retries: int = 3,
+        local_base_url: str | None = None,
     ) -> None:
-        resolved_base_url = base_url or self.DEFAULT_BASE_URL
-        resolved_base_url = resolved_base_url.rstrip("/")
-        if not resolved_base_url.endswith("/v1"):
-            resolved_base_url = f"{resolved_base_url}/v1"
+        resolved_base_url = self._normalize_base_url(base_url or self.DEFAULT_BASE_URL)
         super().__init__(
             name="ollama",
             api_key=api_key,
@@ -33,6 +39,32 @@ class OllamaProvider(OpenAICompatibleProvider):
             timeout=timeout,
             max_retries=max_retries,
         )
+        self._local_base_url = (
+            self._normalize_base_url(local_base_url) if local_base_url else None
+        )
+
+    @staticmethod
+    def _normalize_base_url(base_url: str) -> str:
+        """Normalize an Ollama root URL into its OpenAI-compatible ``/v1`` base."""
+        normalized = base_url.rstrip("/")
+        if not normalized.endswith("/v1"):
+            normalized = f"{normalized}/v1"
+        return normalized
+
+    def _resolve_base_url(self, model: str) -> str:
+        """Return the OpenAI-compatible base URL that serves ``model``.
+
+        Cloud models always stay on ``base_url``; local models use
+        ``local_base_url`` when configured.  The URL is resolved per call, so
+        concurrent requests never mutate shared provider state.
+        """
+        if self._local_base_url and not model.endswith(CLOUD_MODEL_SUFFIX):
+            return self._local_base_url
+        return self._base_url or self.DEFAULT_BASE_URL
+
+    def _chat_base_url(self, model: str) -> str:
+        """Hook used by the inherited OpenAI-compatible chat/stream/probe calls."""
+        return self._resolve_base_url(model)
 
     def _build_headers(self) -> dict[str, str]:
         headers = super()._build_headers()
@@ -52,9 +84,11 @@ class OllamaProvider(OpenAICompatibleProvider):
 
         Ollama's chat API is OpenAI-compatible, but embeddings use its native
         ``/api/embed`` route. LLMrouter normalizes that response at its public
-        OpenAI-compatible ``/v1/embeddings`` endpoint.
+        OpenAI-compatible ``/v1/embeddings`` endpoint.  The target Ollama is
+        resolved from ``model`` (cloud → ``base_url``, local →
+        ``local_base_url`` when set).
         """
-        native_base_url = self._base_url.removesuffix("/v1")
+        native_base_url = self._resolve_base_url(model).removesuffix("/v1")
         payload: dict[str, Any] = {"model": model, "input": inputs, "truncate": truncate}
         if dimensions is not None:
             payload["dimensions"] = dimensions

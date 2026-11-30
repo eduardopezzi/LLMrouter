@@ -710,6 +710,7 @@ def _ollama(config: ProviderConfig) -> OllamaProvider:
         base_url=config.base_url,
         timeout=config.timeout,
         max_retries=config.max_retries,
+        local_base_url=config.local_base_url,
     )
 
 
