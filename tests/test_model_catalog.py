@@ -14,13 +14,17 @@ def _model(name: str) -> ModelInfo:
 
 
 def test_inkling_cloud_is_catalogued_with_vendor_benchmarks_and_safe_rollout() -> None:
+    # Inkling está fora da política ollama-cloud (2026-10): catalogado, porém
+    # desativado — precisa de include_disabled para aparecer no registry.
     registry = load_model_registry(
         "config/models.example.yaml",
         benchmark_catalog_path="data/model_benchmarks.yaml",
+        include_disabled=True,
     )
     model = registry.get("ollama/inkling-2-small:cloud")
 
     assert model is not None
+    assert model.enabled is False
     assert model.provider is Provider.OLLAMA
     assert model.tier is Tier.T3
     assert model.rollout_percentage == 0

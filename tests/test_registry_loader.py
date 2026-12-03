@@ -12,14 +12,16 @@ from llmrouter.runtime import build_registry
 def test_load_model_registry_from_catalog() -> None:
     registry = load_model_registry("config/models.example.yaml")
 
-    first = registry.get("ollama/glm-5.3-flash:cloud")
+    # P1 da política ollama-cloud (2026-10): frontier deepseek-v4-pro
+    first = registry.get("ollama/deepseek-v4-pro:cloud")
     assert first is not None
     assert first.provider == Provider.OLLAMA
     assert first.tier == Tier.T3
     assert "architecture" in first.capabilities
-    assert first.cost_per_1k_input == pytest.approx(0.15 / 1000)
+    assert "security_audit" in first.capabilities
+    assert first.cost_per_1k_input == pytest.approx(1.32 / 1000)
     assert first.api_base == "http://localhost:11434"
-    assert first.max_tokens == 131072
+    assert first.max_tokens == 393216
     assert first.context_window == 1_048_576
 
     zhipu_flash = registry.get("zhipu/glm-5.3-flash")
@@ -31,6 +33,28 @@ def test_load_model_registry_from_catalog() -> None:
     assert zhipu_flash not in registry.by_tier(Tier.T3)
     assert first in registry.by_tier(Tier.T3)
     assert first not in registry.by_tier(Tier.T1)
+
+
+def test_ollama_cloud_priority_sequence() -> None:
+    """A sequência de prioridade da política ollama-cloud (2026-10) deve estar
+    refletida no catálogo: frontier > código/agentes > equilíbrio > volume."""
+    complete = load_model_registry("config/models.example.yaml", include_disabled=True)
+    prio = {m.name: m.priority for m in complete.models}
+
+    assert prio["ollama/deepseek-v4-pro:cloud"] > prio["ollama/kimi-k2.7-code:cloud"]
+    assert prio["ollama/kimi-k2.7-code:cloud"] > prio["ollama/mistral-large-4:cloud"]
+    assert prio["ollama/mistral-large-4:cloud"] > prio["ollama/deepseek-v4.1-flash:cloud"]
+
+    # Modelos fora da política ficam desativados, não removidos.
+    active = load_model_registry("config/models.example.yaml")
+    for name in (
+        "ollama/minimax-m3:cloud",
+        "ollama/minimax-m3.1-flash:cloud",
+        "ollama/glm-5.3-flash:cloud",
+        "ollama/inkling-2-small:cloud",
+    ):
+        assert complete.get(name) is not None, name
+        assert active.get(name) is None, name
 
 
 def test_load_model_registry_can_include_disabled_entries() -> None:
