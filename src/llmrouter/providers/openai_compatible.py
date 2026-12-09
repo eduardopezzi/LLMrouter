@@ -9,7 +9,12 @@ import httpx
 
 from llmrouter.core.types import ChatRequest, ChatResponse, FinishReason, Usage
 from llmrouter.logging_config import get_logger
-from llmrouter.providers.base import BaseProvider, ProviderError, RetryableProviderError
+from llmrouter.providers.base import (
+    BaseProvider,
+    ProviderConnectionError,
+    ProviderError,
+    RetryableProviderError,
+)
 
 _logger = get_logger("llmrouter.provider")
 
@@ -52,7 +57,7 @@ class OpenAICompatibleProvider(BaseProvider):
                 self._name,
                 (time.perf_counter() - started) * 1000,
             )
-            raise RetryableProviderError(
+            raise ProviderConnectionError(
                 f"Could not connect to {self._name} at {base_url}: {exc}",
                 status_code=503,
                 provider=self._name,
@@ -63,7 +68,11 @@ class OpenAICompatibleProvider(BaseProvider):
                 self._name,
                 (time.perf_counter() - started) * 1000,
             )
-            raise RetryableProviderError(
+            error_class = (
+                ProviderConnectionError if isinstance(exc, httpx.ConnectTimeout)
+                else RetryableProviderError
+            )
+            raise error_class(
                 f"Request to {self._name} timed out after {self._timeout}s: {exc}",
                 status_code=504,
                 provider=self._name,
@@ -144,13 +153,17 @@ class OpenAICompatibleProvider(BaseProvider):
             _logger.debug("%s stream: generator closed", self._name)
             return
         except httpx.ConnectError as exc:
-            raise RetryableProviderError(
+            raise ProviderConnectionError(
                 f"Could not connect to {self._name} at {base_url}: {exc}",
                 status_code=503,
                 provider=self._name,
             ) from exc
         except httpx.TimeoutException as exc:
-            raise RetryableProviderError(
+            error_class = (
+                ProviderConnectionError if isinstance(exc, httpx.ConnectTimeout)
+                else RetryableProviderError
+            )
+            raise error_class(
                 f"Stream request to {self._name} timed out after {self._timeout}s: {exc}",
                 status_code=504,
                 provider=self._name,

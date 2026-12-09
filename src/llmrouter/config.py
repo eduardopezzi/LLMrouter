@@ -133,6 +133,11 @@ class RoutingConfig(BaseModel):
         le=128,
         description="Maximum output tokens used by the background cooldown probe.",
     )
+    ollama_failure_cooldown_seconds: float = Field(
+        default=60,
+        gt=0,
+        description="Probe interval after Ollama connection or Cloud authentication failures.",
+    )
     deepseek_pricing: DeepSeekPricingConfig = Field(default_factory=DeepSeekPricingConfig)
     max_cost_per_request: float | None = None
     dynamic_benchmark_routing: bool = Field(

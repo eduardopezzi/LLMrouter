@@ -183,11 +183,17 @@ def build_app(settings: Settings | None = None) -> FastAPI:
     health_tracker = (
         _build_health_tracker(resolved_settings) if resolved_settings.health.enabled else None
     )
+    providers = build_providers(resolved_settings, registry)
+    ollama = providers.get(Provider.OLLAMA)
     provider_cooldowns = ProviderCooldownStore(
         default_seconds=resolved_settings.routing.quota_cooldown_seconds,
         probe_retry_seconds=resolved_settings.routing.quota_probe_retry_seconds,
         credit_cooldown_seconds=resolved_settings.routing.credit_cooldown_seconds,
         credit_probe_retry_seconds=resolved_settings.routing.credit_probe_retry_seconds,
+        ollama_failure_cooldown_seconds=resolved_settings.routing.ollama_failure_cooldown_seconds,
+        ollama_has_separate_local_endpoint=(
+            isinstance(ollama, OllamaProvider) and ollama.has_separate_local_endpoint
+        ),
     )
     router = MultiModelRouter(
         registry=registry,
@@ -224,7 +230,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
     )
     semantic_cache = _build_semantic_cache(resolved_settings, scorer=router._scorer)
     proxy = ProviderProxy(
-        build_providers(resolved_settings, registry),
+        providers,
         on_provider_error=_priority_demoter(
             resolved_settings.models_file,
             router,

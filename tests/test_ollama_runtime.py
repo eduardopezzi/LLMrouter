@@ -555,9 +555,10 @@ async def test_ollama_local_connection_error_mentions_local_endpoint() -> None:
 
 
 def test_runtime_builds_ollama_with_local_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LLMROUTER_PROVIDERS__OLLAMA__BASE_URL", raising=False)
     monkeypatch.setenv("LLMROUTER_PROVIDERS__OLLAMA__LOCAL_BASE_URL", "http://gpu.test:11434")
     registry = load_model_registry("config/models.example.yaml")
-    providers = build_providers(Settings(), registry)
+    providers = build_providers(Settings(_env_file=None), registry)
     provider = providers[Provider.OLLAMA]
 
     assert provider._local_base_url == "http://gpu.test:11434/v1"
@@ -568,12 +569,14 @@ def test_runtime_builds_ollama_with_local_base_url(monkeypatch: pytest.MonkeyPat
 def test_runtime_config_loads_local_base_url_from_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("LLMROUTER_PROVIDERS__OLLAMA__BASE_URL", "http://ollama.test:11434")
     monkeypatch.setenv("LLMROUTER_PROVIDERS__OLLAMA__LOCAL_BASE_URL", "http://gpu.test:11434")
-    settings = Settings()
+    settings = Settings(_env_file=None)
 
     assert settings.providers.ollama.local_base_url == "http://gpu.test:11434"
-    assert settings.providers.ollama.base_url == "http://localhost:11434"
+    assert settings.providers.ollama.base_url == "http://ollama.test:11434"
 
 
-def test_runtime_default_local_base_url_is_none() -> None:
-    assert Settings().providers.ollama.local_base_url is None
+def test_runtime_default_local_base_url_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LLMROUTER_PROVIDERS__OLLAMA__LOCAL_BASE_URL", raising=False)
+    assert Settings(_env_file=None).providers.ollama.local_base_url is None

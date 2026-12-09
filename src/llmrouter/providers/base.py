@@ -30,6 +30,10 @@ class RetryableProviderError(ProviderError):
     """Error that can be retried (e.g. 429, 500, timeout)."""
 
 
+class ProviderConnectionError(RetryableProviderError):
+    """The client could not establish a connection to the provider."""
+
+
 class BaseProvider(abc.ABC):
     """Abstract base class for LLM providers.
 

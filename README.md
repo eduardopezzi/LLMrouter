@@ -655,16 +655,34 @@ LLMROUTER_ROUTING__DEEPSEEK_PRICING__WEEKEND_OFF_PEAK_FROM=2026-08-23
 
 ### Cooldown por provedor, nuvem e modelo
 
-Falhas de saldo, créditos ou limite de tokens usam o escopo da conta que
-realmente foi afetada:
+O escopo do cooldown depende da falha:
 
 | Origem da falha | Escopo bloqueado |
 | --- | --- |
 | API direta (DeepSeek, Z.AI, OpenAI ou Gemini) | Todos os modelos daquele provider |
 | Modelo `ollama/*:cloud` | Todos os modelos Ollama Cloud; modelos Ollama locais continuam disponíveis |
 | Modelo Ollama local | Somente aquele modelo local |
+| Falha ao conectar ao Ollama | Todos os modelos atendidos pelo endpoint que falhou |
+| Ollama Cloud responde `401` | Somente os modelos Cloud atendidos pelo Ollama |
 | Modelo ausente (`404`) | Somente o modelo, temporariamente |
 | Modelo retirado (`410` ou resposta explícita de retirada) | Somente o modelo, removido do roteamento até reiniciar o processo |
+
+Quando a conexão com o Ollama falha ou um modelo Cloud retorna `401`, o
+roteador usa o fallback disponível e retira temporariamente o escopo afetado do
+`auto`. Depois de 60 segundos, a próxima requisição de chat dispara um canário
+em segundo plano. Um canário bem-sucedido libera o escopo para as próximas
+requisições. O intervalo é configurável por
+`LLMROUTER_ROUTING__OLLAMA_FAILURE_COOLDOWN_SECONDS`. Se todos os modelos
+estiverem em cooldown, a requisição `auto` retorna `503` enquanto a verificação
+em segundo plano pode restaurar o catálogo disponível.
+
+Com `LLMROUTER_PROVIDERS__OLLAMA__LOCAL_BASE_URL` apontando para um segundo
+endpoint, conexões de modelos locais e Cloud têm cooldowns independentes.
+
+Para usar modelos Cloud pelo daemon local, autentique o Ollama com
+`ollama signin` no ambiente em que o daemon roda. A chave `OLLAMA_API_KEY`
+autentica chamadas diretas ao endpoint hospedado pela Ollama.
+[Autenticação do Ollama](https://docs.ollama.com/api/authentication)
 
 Rate limits e limites de uso usam 10 minutos por padrão; se a resposta informar
 um horário ou duração de reset, esse prazo é respeitado. Depois do prazo, a

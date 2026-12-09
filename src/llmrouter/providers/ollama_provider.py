@@ -6,16 +6,15 @@ from typing import Any
 
 import httpx
 
+from llmrouter.core.types import OLLAMA_CLOUD_MODEL_SUFFIXES
 from llmrouter.providers.base import ProviderError, RetryableProviderError
 from llmrouter.providers.openai_compatible import OpenAICompatibleProvider
-
-CLOUD_MODEL_SUFFIX = ":cloud"
 
 
 class OllamaProvider(OpenAICompatibleProvider):
     """Provider for a local Ollama server.
 
-    Cloud models (``*:cloud``) are served by ``base_url`` (the Ollama that holds
+    Cloud models (``*:cloud`` or ``*-cloud``) are served by ``base_url`` (the Ollama that holds
     the cloud account).  When ``local_base_url`` is set, every other model is
     routed to that second Ollama (for example a GPU box on the LAN).  Without
     ``local_base_url`` everything goes through ``base_url`` as before.
@@ -43,6 +42,11 @@ class OllamaProvider(OpenAICompatibleProvider):
             self._normalize_base_url(local_base_url) if local_base_url else None
         )
 
+    @property
+    def has_separate_local_endpoint(self) -> bool:
+        """Return whether local models use a different base URL from Cloud models."""
+        return self._local_base_url is not None and self._local_base_url != self._base_url
+
     @staticmethod
     def _normalize_base_url(base_url: str) -> str:
         """Normalize an Ollama root URL into its OpenAI-compatible ``/v1`` base."""
@@ -58,7 +62,7 @@ class OllamaProvider(OpenAICompatibleProvider):
         ``local_base_url`` when configured.  The URL is resolved per call, so
         concurrent requests never mutate shared provider state.
         """
-        if self._local_base_url and not model.endswith(CLOUD_MODEL_SUFFIX):
+        if self._local_base_url and not model.endswith(OLLAMA_CLOUD_MODEL_SUFFIXES):
             return self._local_base_url
         return self._base_url or self.DEFAULT_BASE_URL
 

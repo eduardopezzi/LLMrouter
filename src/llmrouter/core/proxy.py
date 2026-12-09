@@ -161,7 +161,7 @@ class ProviderProxy:
         decision: RoutingDecision,
     ) -> ChatResponse:
         """Call the primary model and configured fallbacks."""
-        self._schedule_probes(decision.probe_models)
+        self.schedule_probes(decision.probe_models)
         started = time.perf_counter()
         attempts = _unique_attempts([decision.primary, *decision.fallbacks])
         last_error: ProviderError | None = None
@@ -247,8 +247,8 @@ class ProviderProxy:
                 )
                 return response
             except ProviderError as exc:
-                await self._record_error(model, exc)
                 self._record_cooldown(model, exc)
+                await self._record_error(model, exc)
                 self._handle_provider_error(model, exc)
                 fallback_message = (
                     f" → falling back to '{attempts[i + 1].name}'"
@@ -381,6 +381,7 @@ class ProviderProxy:
         Yields parsed SSE chunk dictionaries in OpenAI format. On retryable errors
         from the primary model, falls back to the next model in the decision chain.
         """
+        self.schedule_probes(decision.probe_models)
         started = time.perf_counter()
         attempts = _unique_attempts([decision.primary, *decision.fallbacks])
         last_error: ProviderError | None = None
@@ -450,8 +451,8 @@ class ProviderProxy:
                 )
                 return  # Success — stop trying fallbacks
             except ProviderError as exc:
-                await self._record_error(model, exc)
                 self._record_cooldown(model, exc)
+                await self._record_error(model, exc)
                 self._handle_provider_error(model, exc)
                 fallback_message = (
                     f" → falling back to '{attempts[i + 1].name}'"
@@ -511,7 +512,8 @@ class ProviderProxy:
         while self._probe_tasks:
             await asyncio.gather(*list(self._probe_tasks.values()), return_exceptions=True)
 
-    def _schedule_probes(self, models: tuple[ModelInfo, ...]) -> None:
+    def schedule_probes(self, models: tuple[ModelInfo, ...]) -> None:
+        """Start claimed recovery probes without waiting for them."""
         for model in models:
             if model.name in self._probe_tasks:
                 continue

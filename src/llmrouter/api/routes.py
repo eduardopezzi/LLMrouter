@@ -569,6 +569,8 @@ def create_app(
         try:
             decision = await app.state.router.route(original_chat_request, constraints)
         except NoModelsAvailableError as exc:
+            if exc.probe_models:
+                app.state.proxy.schedule_probes(exc.probe_models)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=str(exc),
@@ -1003,10 +1005,16 @@ async def _stream_response(
     try:
         decision = await app_router.route(original_chat_request, constraints)
     except NoModelsAvailableError as exc:
+        if exc.probe_models:
+            proxy.schedule_probes(exc.probe_models)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
         ) from exc
+    probe_models = getattr(decision, "probe_models", ())
+    if probe_models:
+        proxy.schedule_probes(probe_models)
+        decision = replace(decision, probe_models=())
     selected_model = decision.primary
     started = time.perf_counter()
     request_id = _request_id(request)

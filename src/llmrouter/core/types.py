@@ -11,6 +11,7 @@ from enum import Enum
 from typing import Any
 
 _REASONING_FIELDS = {"thinking", "think", "reasoning", "reasoning_effort"}
+OLLAMA_CLOUD_MODEL_SUFFIXES = (":cloud", "-cloud")
 
 
 class Provider(str, Enum):

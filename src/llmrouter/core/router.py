@@ -57,6 +57,10 @@ _METRICS_LOG_INTERVAL: float = 120.0  # seconds
 class NoModelsAvailableError(RuntimeError):
     """Raised when no configured model is currently available for routing."""
 
+    def __init__(self, message: str, *, probe_models: tuple[ModelInfo, ...] = ()) -> None:
+        super().__init__(message)
+        self.probe_models = probe_models
+
 
 async def _log_routing_metrics() -> None:
     """Log aggregated routing metrics periodically."""
@@ -512,7 +516,8 @@ class MultiModelRouter:
                 )
             else:
                 raise NoModelsAvailableError(
-                    "No models are currently available after provider and rollout filtering"
+                    "No models are currently available after provider and rollout filtering",
+                    probe_models=self._claim_due_probe_models(),
                 )
 
         last_resort_candidates: list[ModelInfo] = []

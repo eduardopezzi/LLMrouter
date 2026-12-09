@@ -1,8 +1,7 @@
 """Runtime cooldown memory for providers and models.
 
-This module keeps transient provider/model availability state in-process. It is
-used for quota windows such as "usage limit reached; reset at ...", avoiding
-repeated calls to a provider until the reset time passes.
+This module keeps transient provider/model availability state in-process for
+quota windows, model availability, and Ollama connectivity and authentication.
 """
 
 from __future__ import annotations
@@ -15,8 +14,8 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from enum import Enum
 
-from llmrouter.core.types import ModelInfo, Provider
-from llmrouter.providers.base import ProviderError
+from llmrouter.core.types import OLLAMA_CLOUD_MODEL_SUFFIXES, ModelInfo, Provider
+from llmrouter.providers.base import ProviderConnectionError, ProviderError
 
 UTC = timezone.utc  # noqa: UP017 - keep Python 3.10 compatibility.
 _RESET_DATETIME = (
@@ -31,6 +30,7 @@ class CooldownScope(str, Enum):
 
     PROVIDER = "provider"
     CLOUD = "cloud"
+    LOCAL = "local"
     MODEL = "model"
 
 
@@ -45,6 +45,7 @@ class CooldownEntry:
     scope: CooldownScope
     failures: int = 1
     permanent: bool = False
+    retry_seconds: float | None = None
 
     @property
     def seconds_remaining(self) -> float:
@@ -61,13 +62,18 @@ class ProviderCooldownStore:
         probe_retry_seconds: float = 60 * 60,
         credit_cooldown_seconds: float = 60 * 60,
         credit_probe_retry_seconds: float = 6 * 60 * 60,
+        ollama_failure_cooldown_seconds: float = 60,
+        ollama_has_separate_local_endpoint: bool = False,
     ) -> None:
         self._default_seconds = default_seconds
         self._probe_retry_seconds = probe_retry_seconds
         self._credit_cooldown_seconds = credit_cooldown_seconds
         self._credit_probe_retry_seconds = credit_probe_retry_seconds
+        self._ollama_failure_cooldown_seconds = ollama_failure_cooldown_seconds
+        self._ollama_has_separate_local_endpoint = ollama_has_separate_local_endpoint
         self._provider_until: dict[Provider, CooldownEntry] = {}
         self._cloud_until: dict[Provider, CooldownEntry] = {}
+        self._ollama_local_until: CooldownEntry | None = None
         self._model_until: dict[str, CooldownEntry] = {}
         self._probe_in_flight: dict[str, CooldownEntry] = {}
         self._lock = threading.RLock()
@@ -96,6 +102,8 @@ class ProviderCooldownStore:
                 cloud_entry = self._cloud_until.get(model.provider)
                 if cloud_entry is not None:
                     return cloud_entry
+            elif model.provider == Provider.OLLAMA and self._ollama_local_until is not None:
+                return self._ollama_local_until
             return self._provider_until.get(model.provider)
 
     def provider_cooldown(
@@ -137,6 +145,7 @@ class ProviderCooldownStore:
         *,
         until: float,
         reason: str,
+        retry_seconds: float | None = None,
     ) -> CooldownEntry:
         """Put a provider in cooldown until a unix timestamp."""
         entry = CooldownEntry(
@@ -145,6 +154,7 @@ class ProviderCooldownStore:
             until=until,
             reason=reason,
             scope=CooldownScope.PROVIDER,
+            retry_seconds=retry_seconds,
         )
         with self._lock:
             current = self._provider_until.get(provider)
@@ -159,6 +169,7 @@ class ProviderCooldownStore:
         model_name: str,
         until: float,
         reason: str,
+        retry_seconds: float | None = None,
     ) -> CooldownEntry:
         """Put all cloud models reached through one provider in cooldown."""
         entry = CooldownEntry(
@@ -167,6 +178,7 @@ class ProviderCooldownStore:
             until=until,
             reason=reason,
             scope=CooldownScope.CLOUD,
+            retry_seconds=retry_seconds,
         )
         with self._lock:
             current = self._cloud_until.get(provider)
@@ -205,6 +217,18 @@ class ProviderCooldownStore:
         """Classify an upstream failure and record the appropriate cooldown scope."""
         current = time.time() if now is None else now
         reason = str(exc)[:300]
+        if model.provider == Provider.OLLAMA:
+            if isinstance(exc, ProviderConnectionError):
+                return self._record_ollama_connection_error(model, reason, now=current)
+            if exc.status_code == 401 and is_ollama_cloud_model(model):
+                seconds = self._ollama_failure_cooldown_seconds
+                return self.put_cloud(
+                    model.provider,
+                    model_name=model.name,
+                    until=current + seconds,
+                    reason=reason,
+                    retry_seconds=seconds,
+                )
         if is_permanent_model_error(exc):
             entry = CooldownEntry(
                 provider=model.provider,
@@ -266,6 +290,41 @@ class ProviderCooldownStore:
             return None
         return self.record_error(model, exc, now=now)
 
+    def _ollama_connection_scope(self, model: ModelInfo) -> CooldownScope:
+        if not self._ollama_has_separate_local_endpoint:
+            return CooldownScope.PROVIDER
+        return CooldownScope.CLOUD if is_ollama_cloud_model(model) else CooldownScope.LOCAL
+
+    def _record_ollama_connection_error(
+        self, model: ModelInfo, reason: str, *, now: float
+    ) -> CooldownEntry:
+        scope = self._ollama_connection_scope(model)
+        seconds = self._ollama_failure_cooldown_seconds
+        until = now + seconds
+        if scope == CooldownScope.PROVIDER:
+            return self.put_provider(
+                model.provider, until=until, reason=reason, retry_seconds=seconds
+            )
+        if scope == CooldownScope.CLOUD:
+            return self.put_cloud(
+                model.provider, model_name=model.name, until=until,
+                reason=reason, retry_seconds=seconds,
+            )
+        entry = CooldownEntry(
+            provider=model.provider,
+            model_name=model.name,
+            until=until,
+            reason=reason,
+            scope=scope,
+            retry_seconds=seconds,
+        )
+        with self._lock:
+            previous = self._ollama_local_until
+            if previous is not None and previous.until >= until:
+                return previous
+            self._ollama_local_until = entry
+        return entry
+
     def claim_due_probes(
         self,
         models: list[ModelInfo],
@@ -282,12 +341,23 @@ class ProviderCooldownStore:
                 *self._cloud_until.values(),
                 *self._model_until.values(),
             ]
+            if self._ollama_local_until is not None:
+                entries.append(self._ollama_local_until)
             for entry in entries:
                 if entry.permanent or entry.until > current:
+                    continue
+                if entry.scope != CooldownScope.PROVIDER and entry.provider in self._provider_until:
                     continue
                 model = self._probe_model(entry, models, by_name)
                 if model is None or model.name in self._probe_in_flight:
                     continue
+                if entry.scope == CooldownScope.MODEL and model.provider == Provider.OLLAMA:
+                    family_entry = (
+                        self._cloud_until.get(model.provider)
+                        if is_ollama_cloud_model(model) else self._ollama_local_until
+                    )
+                    if family_entry is not None:
+                        continue
                 self._probe_in_flight[model.name] = entry
                 claimed.append(model)
         return tuple(claimed)
@@ -313,6 +383,20 @@ class ProviderCooldownStore:
             claimed = self._probe_in_flight.pop(model.name, None)
             if claimed is None:
                 return None
+            if model.provider == Provider.OLLAMA:
+                if (
+                    isinstance(exc, ProviderConnectionError)
+                    and claimed.scope != self._ollama_connection_scope(model)
+                ):
+                    return self.record_error(model, exc, now=current)
+                if (
+                    claimed.scope == CooldownScope.PROVIDER
+                    and claimed.retry_seconds is not None
+                    and exc.status_code == 401
+                    and is_ollama_cloud_model(model)
+                ):
+                    self._remove_entry(claimed)
+                    return self.record_error(model, exc, now=current)
             if is_permanent_model_error(exc):
                 self._remove_entry(claimed)
                 entry = CooldownEntry(
@@ -341,7 +425,7 @@ class ProviderCooldownStore:
             retry_seconds = (
                 self._credit_probe_retry_seconds
                 if is_credit_exhaustion_error(exc)
-                else self._probe_retry_seconds
+                else claimed.retry_seconds or self._probe_retry_seconds
             )
             until = current + retry_seconds
             if is_quota_exhaustion_error(exc):
@@ -359,6 +443,7 @@ class ProviderCooldownStore:
                 reason=str(exc)[:300],
                 scope=claimed.scope,
                 failures=claimed.failures + 1,
+                retry_seconds=claimed.retry_seconds,
             )
             self._set_entry(entry)
             return entry
@@ -372,11 +457,14 @@ class ProviderCooldownStore:
         """Return blocking cooldown entries, including those waiting for a probe."""
         del now
         with self._lock:
-            return [
+            entries = [
                 *self._provider_until.values(),
                 *self._cloud_until.values(),
                 *self._model_until.values(),
             ]
+            if self._ollama_local_until is not None:
+                entries.append(self._ollama_local_until)
+            return entries
 
     @staticmethod
     def _probe_model(
@@ -386,9 +474,16 @@ class ProviderCooldownStore:
     ) -> ModelInfo | None:
         if entry.model_name and entry.model_name in by_name:
             return by_name[entry.model_name]
+        if entry.scope == CooldownScope.MODEL:
+            return None
         candidates = [model for model in models if model.provider == entry.provider]
         if entry.scope == CooldownScope.CLOUD:
             candidates = [model for model in candidates if is_ollama_cloud_model(model)]
+        elif entry.scope == CooldownScope.LOCAL:
+            candidates = [model for model in candidates if not is_ollama_cloud_model(model)]
+        elif entry.provider == Provider.OLLAMA:
+            local_models = [model for model in candidates if not is_ollama_cloud_model(model)]
+            candidates = local_models or candidates
         return candidates[0] if candidates else None
 
     def _remove_entry(self, entry: CooldownEntry) -> None:
@@ -396,6 +491,8 @@ class ProviderCooldownStore:
             self._provider_until.pop(entry.provider, None)
         elif entry.scope == CooldownScope.CLOUD:
             self._cloud_until.pop(entry.provider, None)
+        elif entry.scope == CooldownScope.LOCAL:
+            self._ollama_local_until = None
         elif entry.model_name:
             self._model_until.pop(entry.model_name, None)
 
@@ -404,13 +501,17 @@ class ProviderCooldownStore:
             self._provider_until[entry.provider] = entry
         elif entry.scope == CooldownScope.CLOUD:
             self._cloud_until[entry.provider] = entry
+        elif entry.scope == CooldownScope.LOCAL:
+            self._ollama_local_until = entry
         elif entry.model_name:
             self._model_until[entry.model_name] = entry
 
 
 def is_ollama_cloud_model(model: ModelInfo) -> bool:
     """Return whether an Ollama catalog entry is remotely hosted."""
-    return model.provider == Provider.OLLAMA and model.provider_model_name.endswith(":cloud")
+    return model.provider == Provider.OLLAMA and model.provider_model_name.endswith(
+        OLLAMA_CLOUD_MODEL_SUFFIXES
+    )
 
 
 def is_permanent_model_error(exc: ProviderError) -> bool:
