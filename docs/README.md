@@ -29,6 +29,7 @@ acompanhar próximas entregas no roadmap.
 
 | Documento | Conteúdo e situação |
 | --- | --- |
+| [Pipeline direto no Hermes](../skills/dev-pipeline/execucao.md) | Skill, decisão de arquitetura e integração opcional com o PRecog em proposta |
 | [Plano TDD](desenvolvimento/DEVELOPMENT_PLAN_TDD.md) | Método e critérios por fase; fases 0–6 entregues, auto-rollback pendente |
 | [ADR-0001: acoplamento RAGFlow](desenvolvimento/ADR-0001-ragflow-coupling.md) | Comparação de cenários; decisão formal ainda registrada como proposta |
 | [Proposta CacheBlend](desenvolvimento/CACHEBLEND_RAG_LATENCY_PROPOSAL.md) | Arquitetura e critérios para estudo/piloto futuro |

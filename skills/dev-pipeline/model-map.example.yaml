@@ -1,0 +1,38 @@
+# Mescle no perfil coordenador depois de configurar o provedor do gateway.
+delegation:
+  backend: model_map
+  backends:
+    model_map:
+      options:
+      - name: dev-po
+        description: Transforma um pedido em projeto executivo com critérios de aceite antes do desenvolvimento.
+        provider: SUBSTITUIR_PELO_PROVEDOR_LLMROUTER
+        model: ollama/glm-5.3-flash:cloud
+      - name: dev-architecture
+        description: Compara alternativas e decide a arquitetura de uma entrega a partir do projeto executivo.
+        provider: SUBSTITUIR_PELO_PROVEDOR_LLMROUTER
+        model: ollama/deepseek-v4-pro:cloud
+      - name: dev-tests
+        description: Cria testes de comportamento e demonstra a etapa RED antes de implementar.
+        provider: SUBSTITUIR_PELO_PROVEDOR_LLMROUTER
+        model: ollama/qwen3-coder:480b-cloud
+      - name: dev-code
+        description: Implementa uma fatia mínima de produção para passar nos testes protegidos.
+        provider: SUBSTITUIR_PELO_PROVEDOR_LLMROUTER
+        model: ollama/glm-5.2:cloud
+      - name: dev-refactor
+        description: Refatora código após GREEN preservando comportamento e contratos.
+        provider: SUBSTITUIR_PELO_PROVEDOR_LLMROUTER
+        model: ollama/minimax-m3:cloud
+      - name: dev-security
+        description: Avalia defensivamente riscos de segurança e privacidade do patch antes do QA.
+        provider: SUBSTITUIR_PELO_PROVEDOR_LLMROUTER
+        model: ollama/deepseek-v4-pro:cloud
+      - name: dev-qa
+        description: Realiza QA técnico independente sobre uma revisão congelada e seus critérios.
+        provider: SUBSTITUIR_PELO_PROVEDOR_LLMROUTER
+        model: ollama/kimi-k2.7-code:cloud
+      - name: dev-acceptance
+        description: Valida o valor entregue como PO após QA aprovado e emite parecer por critério.
+        provider: SUBSTITUIR_PELO_PROVEDOR_LLMROUTER
+        model: ollama/glm-5.3-flash:cloud
