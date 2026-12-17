@@ -774,6 +774,34 @@ atualizado (status + evidência de medição). Merge exclusivamente via PR.
 
 ## Integrações e estudos técnicos
 
+### 14. RAGFlow Lite e evolução do acoplamento
+
+**Código entregue:** cliente HTTP opt-in, rota de consulta e rota de health;
+ver [capacidades implementadas](implementado/CAPACIDADES_IMPLEMENTADAS.md).
+
+**Pendências:** formalizar a decisão da
+[ADR-0001](desenvolvimento/ADR-0001-ragflow-coupling.md), que permanece proposta;
+validar credenciais/configuração, smoke E2E e latência contra o RAGFlow real;
+avaliar adoção antes de promover os cenários B/C. A análise de superfície está
+em [RAGFLOW_API_SURFACE.md](informacoes/RAGFLOW_API_SURFACE.md).
+
+**Critério de aceite:** decisão registrada e integração real validada com
+fallback e métricas de latência. Não interpretar testes com mocks como deploy
+ou aprovação formal da ADR.
+
+### 15. CacheBlend para reduzir latência de RAG
+
+**Status:** estudo futuro, condicionado a serving autohospedado compatível.
+
+A [proposta técnica](desenvolvimento/CACHEBLEND_RAG_LATENCY_PROPOSAL.md)
+preserva arquitetura, riscos e critérios do piloto: medir TTFT e reuso de
+chunks, estabilizar chunks/prefixos, testar vLLM + LMCache isoladamente,
+comparar qualidade/latência em A/B e só então avaliar integração gradual.
+
+**Critério de aceite:** baseline e piloto reproduzíveis, ganhos medidos no
+workload local e fallback validado. Não extrapolar ganhos publicados para o
+gateway atual nem confundir CacheBlend/KV com cache de respostas.
+
 ### 15-A. Análise rtk-ai/rtk — técnicas de redução de tokens (2026-11)
 
 **Status:** análise concluída; recomendações incorporadas como [E2.6](#e2-6).
@@ -805,33 +833,6 @@ estimativa. O RTK ainda documenta a diluição da economia: bytes de bash output
 são só um dos componentes dos input tokens, que por sua vez são só parte da
 conta — por isso os critérios de E2.6 medem chars por sessão, não "custo".
 
-### 14. RAGFlow Lite e evolução do acoplamento
-
-**Código entregue:** cliente HTTP opt-in, rota de consulta e rota de health;
-ver [capacidades implementadas](implementado/CAPACIDADES_IMPLEMENTADAS.md).
-
-**Pendências:** formalizar a decisão da
-[ADR-0001](desenvolvimento/ADR-0001-ragflow-coupling.md), que permanece proposta;
-validar credenciais/configuração, smoke E2E e latência contra o RAGFlow real;
-avaliar adoção antes de promover os cenários B/C. A análise de superfície está
-em [RAGFLOW_API_SURFACE.md](informacoes/RAGFLOW_API_SURFACE.md).
-
-**Critério de aceite:** decisão registrada e integração real validada com
-fallback e métricas de latência. Não interpretar testes com mocks como deploy
-ou aprovação formal da ADR.
-
-### 15. CacheBlend para reduzir latência de RAG
-
-**Status:** estudo futuro, condicionado a serving autohospedado compatível.
-
-A [proposta técnica](desenvolvimento/CACHEBLEND_RAG_LATENCY_PROPOSAL.md)
-preserva arquitetura, riscos e critérios do piloto: medir TTFT e reuso de
-chunks, estabilizar chunks/prefixos, testar vLLM + LMCache isoladamente,
-comparar qualidade/latência em A/B e só então avaliar integração gradual.
-
-**Critério de aceite:** baseline e piloto reproduzíveis, ganhos medidos no
-workload local e fallback validado. Não extrapolar ganhos publicados para o
-gateway atual nem confundir CacheBlend/KV com cache de respostas.
 
 ## Ordem de execução
 
