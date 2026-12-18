@@ -35,6 +35,7 @@ from llmrouter.core.budget import estimate_cost as budget_estimate_cost
 from llmrouter.core.cache import CacheManager
 from llmrouter.core.health import ModelHealthTracker
 from llmrouter.core.proxy import ProviderProxy
+from llmrouter.core.redaction import PromptRedactionLevel, redact
 from llmrouter.core.registry import ModelRegistry
 from llmrouter.core.router import MultiModelRouter, NoModelsAvailableError
 from llmrouter.core.scorer import PromptScorer
@@ -704,7 +705,9 @@ def create_app(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="PRecog publisher is not configured",
             )
-        app.state.precog_publisher.update_observation(payload.request_id, payload.outcome)
+        app.state.precog_publisher.update_observation(
+            payload.request_id, _redact_outcome(payload.outcome)
+        )
         return {"status": "accepted", "request_id": payload.request_id}
 
     @app.post("/v1/llmrouter/semantic/inspect")
@@ -2456,6 +2459,30 @@ def _require_api_key(request: Request, configured_api_key: str | None) -> None:
         detail="Invalid or missing API key",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+
+def _redact_outcome(value: Any, level: PromptRedactionLevel = PromptRedactionLevel.SECRETS) -> Any:
+    """Aplica ``redact`` recursivamente ao ``outcome`` do feedback.
+
+    O corpo de ``/v1/llmrouter/feedback`` é um dicionário livre: o cliente manda
+    o que quiser e o conteúdo é repassado ao PRecog. Antes, esse caminho não
+    passava por ``redact()`` — e-mail, telefone, CPF e token iam crus para um
+    serviço terceiro. A redação preserva tipos e estrutura: só strings mudam,
+    e chaves de dicionário são mantidas como estão (são nomes de campo, não
+    conteúdo do usuário).
+
+    É idempotente: rodar de novo sobre um valor já redigido não altera nada,
+    porque os marcadores (``[EMAIL]``, ``[PHONE]``…) não casam com os padrões.
+    """
+    if isinstance(value, str):
+        return redact(value, level=level)
+    if isinstance(value, dict):
+        return {key: _redact_outcome(item, level) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_redact_outcome(item, level) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_redact_outcome(item, level) for item in value)
+    return value
 
 
 def _semantic_inspect_payload(scoring: Any) -> dict[str, object]:
