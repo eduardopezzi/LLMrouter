@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import re
 from collections.abc import AsyncIterator
 from typing import Any
@@ -98,6 +100,46 @@ async def test_chat_completion_success() -> None:
     response = await proxy.chat_completion(_request(), _decision(model))
     assert response.model == "gpt-4o"
     assert response.usage.total_tokens == 15
+
+
+@pytest.mark.asyncio
+async def test_chat_completion_falls_back_after_attempt_timeout() -> None:
+    class SlowProvider(StubProvider):
+        async def chat_completion(self, request: ChatRequest, model: str) -> ChatResponse:
+            await asyncio.sleep(1)
+            return await super().chat_completion(request, model)
+
+    primary = _model("primary", Provider.OPENAI)
+    fallback = _model("fallback", Provider.OLLAMA)
+    proxy = ProviderProxy({
+        Provider.OPENAI: SlowProvider("openai"),
+        Provider.OLLAMA: StubProvider("ollama"),
+    })
+    response = await proxy.chat_completion(
+        _request(), _decision(primary, [fallback]), attempt_timeout_seconds=0.01
+    )
+    assert response.model == "fallback"
+
+
+@pytest.mark.asyncio
+async def test_chat_completion_falls_back_after_invalid_structured_response() -> None:
+    primary = _model("primary", Provider.OPENAI)
+    fallback = _model("fallback", Provider.OLLAMA)
+    proxy = ProviderProxy({
+        Provider.OPENAI: StubProvider("openai"),
+        Provider.OLLAMA: StubProvider("ollama", response=ChatResponse(
+            id="valid",
+            model="fallback",
+            choices=[{"message": {"content": '{"valid": true}'}}],
+            usage=Usage(),
+        )),
+    })
+    response = await proxy.chat_completion(
+        _request(),
+        _decision(primary, [fallback]),
+        response_validator=lambda value: json.loads(value.choices[0]["message"]["content"]),
+    )
+    assert response.model == "fallback"
 
 
 @pytest.mark.asyncio

@@ -177,7 +177,7 @@ class RoutingConfig(BaseModel):
 
 
 class EvaluatorOllamaConfig(BaseModel):
-    """Local Ollama model used for evaluation only."""
+    """Legacy Ollama settings and evaluator timeout/temperature."""
 
     base_url: str = "http://localhost:11434"
     api_key: str | None = None

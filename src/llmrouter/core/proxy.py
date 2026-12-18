@@ -159,6 +159,9 @@ class ProviderProxy:
         self,
         request: ChatRequest,
         decision: RoutingDecision,
+        *,
+        attempt_timeout_seconds: float | None = None,
+        response_validator: Callable[[ChatResponse], object] | None = None,
     ) -> ChatResponse:
         """Call the primary model and configured fallbacks."""
         self.schedule_probes(decision.probe_models)
@@ -167,7 +170,9 @@ class ProviderProxy:
         last_error: ProviderError | None = None
         fallback_attempted = False
 
-        cached = await self._cached_response(request, decision)
+        cached = (
+            await self._cached_response(request, decision) if response_validator is None else None
+        )
         if cached is not None:
             await self._record_success(decision.primary, cached)
             await _record_fallback_metric(fallback_used=False)
@@ -230,10 +235,27 @@ class ProviderProxy:
                     len(attempts),
                 )
                 attempt_request = model.apply_reasoning(request)
-                response = await provider.chat_completion(
-                    attempt_request, model.provider_model_name
-                )
-                if i == 0:
+                try:
+                    response = await asyncio.wait_for(
+                        provider.chat_completion(attempt_request, model.provider_model_name),
+                        timeout=attempt_timeout_seconds,
+                    )
+                except TimeoutError as exc:
+                    raise ProviderError(
+                        f"Request to {model.name} timed out",
+                        status_code=504,
+                        provider=model.provider.value,
+                    ) from exc
+                if response_validator is not None:
+                    try:
+                        response_validator(response)
+                    except (ValueError, IndexError, TypeError) as exc:
+                        raise ProviderError(
+                            f"Invalid structured response from {model.name}",
+                            status_code=502,
+                            provider=model.provider.value,
+                        ) from exc
+                elif i == 0:
                     await self._store_cached_response(attempt_request, model, response)
                 await self._record_success(model, response)
                 await _record_fallback_metric(

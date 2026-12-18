@@ -15,6 +15,8 @@ from urllib.parse import quote_plus
 import httpx
 import yaml
 
+from llmrouter.core.types import ChatMessage, ChatRequest, ChatResponse, RoutedCompletion
+
 
 @dataclass(frozen=True)
 class BenchmarkResearchReport:
@@ -38,14 +40,15 @@ class BenchmarkResearcher:
     def __init__(
         self,
         *,
-        base_url: str,
-        model: str,
+        base_url: str = "http://localhost:11434",
+        model: str = "auto",
         proposal_path: str,
         models_path: str | None = None,
         api_key: str | None = None,
         timeout: float = 120.0,
         internet_search_enabled: bool = True,
         internet_search_max_results: int = 5,
+        completion: RoutedCompletion | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
@@ -55,6 +58,7 @@ class BenchmarkResearcher:
         self.timeout = timeout
         self.internet_search_enabled = internet_search_enabled
         self.internet_search_max_results = internet_search_max_results
+        self._completion = completion
 
     async def research(
         self,
@@ -75,7 +79,7 @@ class BenchmarkResearcher:
             search_web or self._search_web,
             enabled=self.internet_search_enabled,
         )
-        response = await self._ask_llm(
+        response, research_model = await self._ask_llm(
             _research_prompt(
                 source_definitions=raw_sources,
                 source_excerpts=source_excerpts,
@@ -90,7 +94,7 @@ class BenchmarkResearcher:
                 "schema_version": 1,
                 "status": "pending_human_review",
                 "generated_at": _timestamp(),
-                "research_model": self.model,
+                "research_model": research_model,
                 "source_excerpts_available": len(source_excerpts),
                 "uncovered_models_checked": len(uncovered_models),
                 "internet_search_enabled": self.internet_search_enabled,
@@ -149,20 +153,29 @@ class BenchmarkResearcher:
                 break
         return results
 
-    async def _ask_llm(self, prompt: str) -> dict[str, Any]:
+    async def _ask_llm(self, prompt: str) -> tuple[dict[str, Any], str]:
+        system = (
+            "You are a cautious benchmark-research assistant. Return only JSON. "
+            "Never invent scores, URLs, methodology, browsing, or verification."
+        )
+        if self._completion is not None:
+            request = ChatRequest(
+                model=None,
+                messages=[ChatMessage("system", system), ChatMessage("user", prompt)],
+                temperature=0.1,
+                max_tokens=8192,
+                extra={"response_format": {"type": "json_object"}},
+            )
+            response = await self._completion(request, self.timeout, _parse_routed_response)
+            return _parse_routed_response(response), response.model
+
         payload = {
             "model": self.model,
             "stream": False,
             "format": "json",
             "options": {"temperature": 0.1},
             "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        "You are a cautious benchmark-research assistant. Return only JSON. "
-                        "Never invent scores, URLs, methodology, browsing, or verification."
-                    ),
-                },
+                {"role": "system", "content": system},
                 {"role": "user", "content": prompt},
             ],
         }
@@ -173,7 +186,7 @@ class BenchmarkResearcher:
         ) as client:
             response = await client.post("/api/chat", json=payload, headers=headers)
             response.raise_for_status()
-        return _extract_json(_ollama_content(response.json()))
+        return _extract_json(_ollama_content(response.json())), self.model
 
 
 async def _source_excerpts(
@@ -323,6 +336,16 @@ def _validated_proposal(value: dict[str, Any]) -> dict[str, list[dict[str, Any]]
             [item for item in raw if isinstance(item, dict)][:50] if isinstance(raw, list) else []
         )
     return result
+
+
+def _parse_routed_response(response: ChatResponse) -> dict[str, Any]:
+    value = _extract_json(_ollama_content(response.choices[0]))
+    if not all(
+        isinstance(value.get(key), list)
+        for key in ("source_reviews", "source_proposals", "model_proposals")
+    ):
+        raise ValueError("research LLM response must include all proposal lists")
+    return value
 
 
 def _extract_json(text: str) -> dict[str, Any]:
