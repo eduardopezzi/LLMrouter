@@ -4,6 +4,9 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
+
+import yaml
 
 from llmrouter.contract_publisher import github_token_from_env
 from llmrouter.core.registry import ModelRegistry
@@ -137,7 +140,16 @@ def test_contract_cli_exports_and_checks_snapshots(tmp_path) -> None:
 
     data = json.loads(snapshot.read_text(encoding="utf-8"))
     assert data["service"] == "llmrouter"
-    assert len(data["models"]) == 11
+    # A contagem sai do proprio catalogo, nao de um literal: com o numero fixo,
+    # habilitar ou desabilitar modelo no catalogo de exemplo quebrava o teste
+    # sem que houvesse regressao de contrato.
+    catalogo = yaml.safe_load(
+        (Path(__file__).resolve().parents[1] / "config" / "models.example.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    habilitados = [m for m in catalogo["models"] if m.get("enabled", True)]
+    assert len(data["models"]) == len(habilitados)
 
     check = subprocess.run(
         [
