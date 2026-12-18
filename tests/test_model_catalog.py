@@ -24,7 +24,9 @@ def test_inkling_cloud_is_catalogued_with_vendor_benchmarks_and_safe_rollout() -
     assert model.provider is Provider.OLLAMA
     assert model.tier is Tier.T3
     assert model.rollout_percentage == 0
-    assert model.context_window == 1_000_000
+    # 1 MiB (2**20), nao 1 milhao decimal: e0c1703 corrigiu os limites de tokens
+    # do catalogo e o teste ficou com o valor antigo.
+    assert model.context_window == 1_048_576
     assert model.cost_per_1k_input == 0.0003
     assert model.cost_per_1k_output == 0.001
     assert {"review", "fix", "test_generation"} <= model.capabilities

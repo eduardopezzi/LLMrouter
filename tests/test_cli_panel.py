@@ -434,6 +434,9 @@ def test_usage_report_aggregates_models_strategy_tiers_and_rag(tmp_path) -> None
             "avg_latency_ms": 150.0,
             "cost_usd": 0.03,
             "avg_score": 0.0,
+            # 1659d56 acrescentou total_tokens ao relatorio (soma de prompt e
+            # completion por modelo). m1: (10+20) + (5+10) = 45.
+            "total_tokens": 45,
         }
     ]
 

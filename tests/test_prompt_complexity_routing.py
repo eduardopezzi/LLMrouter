@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from threading import Event
 
 import pytest
@@ -184,11 +185,37 @@ async def test_simple_prompt_keeps_light_tier() -> None:
 
 
 @pytest.mark.asyncio
-async def test_zai_catalog_prefers_flash_for_simple_and_glm53_for_complex() -> None:
+async def test_zai_catalog_prefers_flash_for_simple_and_glm53_for_complex(tmp_path) -> None:
+    """O catalogo zai manda prompt simples para o flash e complexo para o glm-5.3.
+
+    O teste antes lia `config/models.yaml`, que e gitignored: nenhum checkout
+    limpo o tem, e o conteudo varia por instalacao. Pior, mesmo o catalogo de
+    exemplo nao serve inteiro aqui: a estrategia padrao e COST e o
+    `ollama/qwen2.5-coder:3b` tem custo zero, entao ele vence qualquer modelo
+    zai e a assercao nunca testa o que o nome do teste promete.
+
+    Por isso o catalogo e montado no proprio teste, apenas com os dois modelos
+    zai: o que se prova e a escolha entre eles.
+    """
+    import yaml
+
     from llmrouter.core.registry import load_model_registry
 
+    origem = yaml.safe_load(
+        (Path(__file__).resolve().parents[1] / "config" / "models.example.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    zai = [m for m in origem["models"] if m["name"] in {"zhipu/glm-5.3-flash", "zhipu/glm-5.3"}]
+    assert len(zai) == 2, "o catalogo de exemplo deve manter os dois modelos zai"
+    catalogo = tmp_path / "models-zai.yaml"
+    catalogo.write_text(
+        yaml.safe_dump({"models": zai, "defaults": origem.get("defaults", {})}),
+        encoding="utf-8",
+    )
+
     registry = load_model_registry(
-        "config/models.yaml",
+        str(catalogo),
         benchmark_catalog_path="data/model_benchmarks.yaml",
     )
     router = MultiModelRouter(
