@@ -7,6 +7,7 @@ import logging
 import shutil
 from collections.abc import Callable
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -40,12 +41,12 @@ from llmrouter.core.peak_pricing import (
 )
 from llmrouter.core.proxy import ProviderProxy
 from llmrouter.core.registry import ModelRegistry, load_model_registry
-from llmrouter.core.router import MultiModelRouter
+from llmrouter.core.router import MultiModelRouter, NoModelsAvailableError
 from llmrouter.core.scorer import PromptScorer, ScorerWeights
 from llmrouter.core.semantic_cache import SemanticCache
 from llmrouter.core.semantic_scorer import HybridScorer, SemanticPromptScorer
 from llmrouter.core.stats import MetricsCollector
-from llmrouter.core.types import ModelInfo, Provider
+from llmrouter.core.types import ChatRequest, ChatResponse, ModelInfo, Provider
 from llmrouter.evaluator.collector import ObservationCollector
 from llmrouter.evaluator.feedback import FeedbackLoop
 from llmrouter.evaluator.grader import RoutingDecisionGrader
@@ -248,6 +249,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         probe_max_tokens=resolved_settings.routing.quota_probe_max_tokens,
     )
     proxy_holder["proxy"] = proxy
+    completion = partial(routed_completion, router, proxy)
     collector = (
         ObservationCollector(
             db_path=resolved_settings.evaluator.db_path,
@@ -261,6 +263,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         FeedbackLoop(
             collector=collector,
             judge=QualityJudge(
+                completion=completion if resolved_settings.evaluator.use_router else None,
                 base_url=resolved_settings.evaluator.ollama.base_url,
                 api_key=resolve_api_key(resolved_settings.evaluator.ollama, "OLLAMA_API_KEY"),
                 model=resolved_settings.evaluator.ollama.model,
@@ -286,9 +289,7 @@ def build_app(settings: Settings | None = None) -> FastAPI:
             ),
             researcher=(
                 BenchmarkResearcher(
-                    base_url=resolved_settings.evaluator.ollama.base_url,
-                    api_key=resolve_api_key(resolved_settings.evaluator.ollama, "OLLAMA_API_KEY"),
-                    model=resolved_settings.evaluator.ollama.model,
+                    completion=completion,
                     timeout=resolved_settings.benchmarks.research_timeout_seconds,
                     proposal_path=resolved_settings.benchmarks.research_proposals_path,
                     models_path=resolved_settings.models_file,
@@ -345,6 +346,24 @@ def build_app(settings: Settings | None = None) -> FastAPI:
     )
     app_holder["app"] = app
     return app
+
+
+async def routed_completion(
+    router: MultiModelRouter,
+    proxy: ProviderProxy,
+    request: ChatRequest,
+    timeout: float,
+    response_validator: Callable[[ChatResponse], object],
+) -> ChatResponse:
+    """Use the normal selection and fallback pipeline for internal tasks."""
+    try:
+        decision = await router.route(request)
+    except NoModelsAvailableError as exc:
+        proxy.schedule_probes(exc.probe_models)
+        raise
+    return await proxy.chat_completion(
+        request, decision, attempt_timeout_seconds=timeout, response_validator=response_validator
+    )
 
 
 def _build_peak_pricing_policy(settings: Settings) -> PeakPricingPriorityPolicy | None:

@@ -611,30 +611,36 @@ def main() -> None:
 
     if args.command == "benchmarks-research":
         import asyncio
+        from functools import partial
 
-        from llmrouter.benchmark_research import BenchmarkResearcher
-        from llmrouter.utils import resolve_api_key
+        from llmrouter.benchmark_research import BenchmarkResearcher, BenchmarkResearchReport
+        from llmrouter.runtime import build_app, routed_completion
 
-        researcher = BenchmarkResearcher(
-            base_url=settings.evaluator.ollama.base_url,
-            api_key=resolve_api_key(settings.evaluator.ollama, "OLLAMA_API_KEY"),
-            model=settings.evaluator.ollama.model,
-            timeout=settings.benchmarks.research_timeout_seconds,
-            proposal_path=settings.benchmarks.research_proposals_path,
-            models_path=settings.models_file,
-            internet_search_enabled=(
-                settings.benchmarks.research_internet_search_enabled
-                and not args.no_internet_search
-            ),
-            internet_search_max_results=settings.benchmarks.research_internet_search_max_results,
-        )
-        try:
-            report = asyncio.run(
-                researcher.research(
+        async def run_research() -> BenchmarkResearchReport:
+            runtime = build_app(settings)
+            try:
+                researcher = BenchmarkResearcher(
+                    completion=partial(
+                        routed_completion, runtime.state.router, runtime.state.proxy
+                    ),
+                    timeout=settings.benchmarks.research_timeout_seconds,
+                    proposal_path=settings.benchmarks.research_proposals_path,
+                    models_path=settings.models_file,
+                    internet_search_enabled=(
+                        settings.benchmarks.research_internet_search_enabled
+                        and not args.no_internet_search
+                    ),
+                    internet_search_max_results=settings.benchmarks.research_internet_search_max_results,
+                )
+                return await researcher.research(
                     settings.benchmarks.sources_path,
                     settings.benchmarks.catalog_path,
                 )
-            )
+            finally:
+                await runtime.state.proxy.close()
+
+        try:
+            report = asyncio.run(run_research())
         except Exception as exc:
             print(f"Benchmark research failed: {exc}", file=sys.stderr)
             sys.exit(2)

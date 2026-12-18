@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections.abc import Awaitable, Callable
@@ -14,6 +15,8 @@ from urllib.parse import quote_plus
 
 import httpx
 import yaml
+
+from llmrouter.core.types import ChatMessage, ChatRequest, ChatResponse, RoutedCompletion
 
 
 @dataclass(frozen=True)
@@ -38,14 +41,15 @@ class BenchmarkResearcher:
     def __init__(
         self,
         *,
-        base_url: str,
-        model: str,
+        base_url: str = "http://localhost:11434",
+        model: str = "auto",
         proposal_path: str,
         models_path: str | None = None,
         api_key: str | None = None,
         timeout: float = 120.0,
         internet_search_enabled: bool = True,
         internet_search_max_results: int = 5,
+        completion: RoutedCompletion | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
@@ -55,6 +59,7 @@ class BenchmarkResearcher:
         self.timeout = timeout
         self.internet_search_enabled = internet_search_enabled
         self.internet_search_max_results = internet_search_max_results
+        self._completion = completion
 
     async def research(
         self,
@@ -75,22 +80,46 @@ class BenchmarkResearcher:
             search_web or self._search_web,
             enabled=self.internet_search_enabled,
         )
-        response = await self._ask_llm(
-            _research_prompt(
-                source_definitions=raw_sources,
-                source_excerpts=source_excerpts,
-                catalog=catalog,
-                uncovered_models=uncovered_models,
-                web_evidence=web_evidence,
-            )
+        prompts = _research_prompts(
+            source_definitions=raw_sources,
+            source_excerpts=source_excerpts,
+            catalog=catalog,
+            uncovered_models=uncovered_models,
+            web_evidence=web_evidence,
+            batched=self._completion is not None,
         )
-        proposal = _validated_proposal(response)
+        proposal: dict[str, Any] = {
+            "source_reviews": [],
+            "source_proposals": [],
+            "model_proposals": [],
+        }
+        research_models: list[str] = []
+        semaphore = asyncio.Semaphore(2)
+
+        async def ask(prompt: str) -> tuple[dict[str, Any], str]:
+            async with semaphore:
+                return await self._ask_llm(prompt)
+
+        if len(prompts) == 1:
+            results = [await self._ask_llm(prompts[0])]
+        else:
+            async with asyncio.TaskGroup() as group:
+                tasks = [group.create_task(ask(prompt)) for prompt in prompts]
+            results = [task.result() for task in tasks]
+
+        for response, research_model in results:
+            if research_model not in research_models:
+                research_models.append(research_model)
+            for key, entries in _validated_proposal(response).items():
+                proposal[key].extend(entries)
+        proposal = _validated_proposal(proposal)
         proposal.update(
             {
                 "schema_version": 1,
                 "status": "pending_human_review",
                 "generated_at": _timestamp(),
-                "research_model": self.model,
+                "research_model": ", ".join(research_models),
+                "research_models": research_models,
                 "source_excerpts_available": len(source_excerpts),
                 "uncovered_models_checked": len(uncovered_models),
                 "internet_search_enabled": self.internet_search_enabled,
@@ -149,20 +178,29 @@ class BenchmarkResearcher:
                 break
         return results
 
-    async def _ask_llm(self, prompt: str) -> dict[str, Any]:
+    async def _ask_llm(self, prompt: str) -> tuple[dict[str, Any], str]:
+        system = (
+            "You are a cautious benchmark-research assistant. Return only JSON. "
+            "Never invent scores, URLs, methodology, browsing, or verification."
+        )
+        if self._completion is not None:
+            request = ChatRequest(
+                model=None,
+                messages=[ChatMessage("system", system), ChatMessage("user", prompt)],
+                temperature=0.1,
+                max_tokens=8192,
+                extra={"response_format": {"type": "json_object"}},
+            )
+            response = await self._completion(request, self.timeout, _parse_routed_response)
+            return _parse_routed_response(response), response.model
+
         payload = {
             "model": self.model,
             "stream": False,
             "format": "json",
             "options": {"temperature": 0.1},
             "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        "You are a cautious benchmark-research assistant. Return only JSON. "
-                        "Never invent scores, URLs, methodology, browsing, or verification."
-                    ),
-                },
+                {"role": "system", "content": system},
                 {"role": "user", "content": prompt},
             ],
         }
@@ -173,7 +211,7 @@ class BenchmarkResearcher:
         ) as client:
             response = await client.post("/api/chat", json=payload, headers=headers)
             response.raise_for_status()
-        return _extract_json(_ollama_content(response.json()))
+        return _extract_json(_ollama_content(response.json())), self.model
 
 
 async def _source_excerpts(
@@ -194,6 +232,72 @@ async def _source_excerpts(
         plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", document)).strip()
         excerpts.append({"url": url, "content": plain[:8_000]})
     return excerpts
+
+
+def _research_prompts(
+    *,
+    source_definitions: object,
+    source_excerpts: list[dict[str, str]],
+    catalog: dict[str, Any],
+    uncovered_models: list[dict[str, str]],
+    web_evidence: list[dict[str, Any]],
+    batched: bool,
+) -> list[str]:
+    """Keep structured model responses small while reviewing all evidence."""
+    if not batched:
+        return [_research_prompt(
+            source_definitions=source_definitions,
+            source_excerpts=source_excerpts,
+            catalog=catalog,
+            uncovered_models=uncovered_models,
+            web_evidence=web_evidence,
+        )]
+
+    prompts = []
+    sources = source_definitions if isinstance(source_definitions, list) else []
+    raw_models = catalog.get("models", {})
+    models = raw_models if isinstance(raw_models, dict) else {}
+    for start in range(0, len(sources), 2):
+        batch = sources[start:start + 2]
+        names = {
+            item["model"] for item in batch
+            if isinstance(item, dict) and isinstance(item.get("model"), str)
+        }
+        urls = {
+            item["url"] for item in batch
+            if isinstance(item, dict) and isinstance(item.get("url"), str)
+        }
+        excerpts = {item["url"]: item for item in source_excerpts if item["url"] in urls}
+        relevant_catalog = {
+            **catalog,
+            "models": {name: entry for name, entry in models.items() if name in names},
+        }
+        prompts.append(_research_prompt(
+            source_definitions=batch,
+            source_excerpts=list(excerpts.values()),
+            catalog=relevant_catalog,
+            uncovered_models=[],
+            web_evidence=[],
+        ))
+    for start in range(0, len(uncovered_models), 3):
+        batch = uncovered_models[start:start + 3]
+        names = {item["model"] for item in batch}
+        prompts.append(_research_prompt(
+            source_definitions=[],
+            source_excerpts=[],
+            catalog={**catalog, "models": {name: {} for name in models}},
+            uncovered_models=batch,
+            web_evidence=[item for item in web_evidence if item["model"] in names],
+        ))
+    if not prompts:
+        prompts.append(_research_prompt(
+            source_definitions=[],
+            source_excerpts=[],
+            catalog=catalog,
+            uncovered_models=[],
+            web_evidence=[],
+        ))
+    return prompts
 
 
 def _research_prompt(
@@ -221,7 +325,7 @@ official benchmark page only when the evidence is sufficient; otherwise state
 why the model remains unresolved. LangDB and other aggregators may be cited as
 discovery evidence, but are not by themselves an approved score source.
 
-Return one JSON object with exactly these list keys:
+Keep each reason concise (one sentence). Return one JSON object with exactly these list keys:
 {
   "source_reviews": [{"url":"...","assessment":"...","reason":"..."}],
   "source_proposals": [{"model":"...","url":"https://...","reason":"..."}],
@@ -323,6 +427,16 @@ def _validated_proposal(value: dict[str, Any]) -> dict[str, list[dict[str, Any]]
             [item for item in raw if isinstance(item, dict)][:50] if isinstance(raw, list) else []
         )
     return result
+
+
+def _parse_routed_response(response: ChatResponse) -> dict[str, Any]:
+    value = _extract_json(_ollama_content(response.choices[0]))
+    if not all(
+        isinstance(value.get(key), list)
+        for key in ("source_reviews", "source_proposals", "model_proposals")
+    ):
+        raise ValueError("research LLM response must include all proposal lists")
+    return value
 
 
 def _extract_json(text: str) -> dict[str, Any]:

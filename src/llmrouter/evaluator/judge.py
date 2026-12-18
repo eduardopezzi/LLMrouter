@@ -1,4 +1,4 @@
-"""Local LLM quality judge backed by Ollama."""
+"""LLM quality judge with routed and direct Ollama completions."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ from typing import Any
 
 import httpx
 
+from llmrouter.core.redaction import PromptRedactionLevel, redact
+from llmrouter.core.types import ChatMessage, ChatRequest, ChatResponse, RoutedCompletion
 from llmrouter.evaluator.types import ComparisonResult, QualityScore
 
 
@@ -36,7 +38,7 @@ def _extract_json(text: str) -> dict[str, Any]:
 
 
 class QualityJudge:
-    """Evaluate response quality using a local Ollama model."""
+    """Evaluate response quality using an LLM."""
 
     def __init__(
         self,
@@ -46,6 +48,7 @@ class QualityJudge:
         timeout: float = 60.0,
         temperature: float = 0.1,
         client: httpx.AsyncClient | None = None,
+        completion: RoutedCompletion | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
@@ -53,6 +56,7 @@ class QualityJudge:
         self._timeout = timeout
         self._temperature = temperature
         self._client = client
+        self._completion = completion
 
     async def evaluate(self, prompt: str, response: str, model_used: str) -> QualityScore:
         """Return a quality score for a completed model response."""
@@ -97,6 +101,20 @@ class QualityJudge:
         )
 
     async def _chat_json(self, system: str, user: str) -> dict[str, Any]:
+        if self._completion is not None:
+            request = ChatRequest(
+                model=None,
+                messages=[
+                    ChatMessage("system", system),
+                    ChatMessage("user", redact(user, level=PromptRedactionLevel.SECRETS)),
+                ],
+                temperature=self._temperature,
+                max_tokens=1024,
+                extra={"response_format": {"type": "json_object"}},
+            )
+            response = await self._completion(request, self._timeout, _parse_routed_response)
+            return _parse_routed_response(response)
+
         payload: dict[str, object] = {
             "model": self._model,
             "stream": False,
@@ -135,3 +153,7 @@ def _ollama_content(body: dict[str, Any]) -> str:
     if isinstance(response, str):
         return response
     raise ValueError("Ollama response did not include message.content")
+
+
+def _parse_routed_response(response: ChatResponse) -> dict[str, Any]:
+    return _extract_json(_ollama_content(response.choices[0]))

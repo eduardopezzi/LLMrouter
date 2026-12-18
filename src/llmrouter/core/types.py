@@ -6,6 +6,7 @@ processing and safe sharing across async tasks.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any
@@ -285,6 +286,11 @@ class ChatResponse:
     finish_reason: FinishReason = FinishReason.STOP
     created: int = 0
     latency_ms: float = 0.0
+
+
+RoutedCompletion = Callable[
+    [ChatRequest, float, Callable[[ChatResponse], object]], Awaitable[ChatResponse]
+]
 
 
 # ---------------------------------------------------------------------------

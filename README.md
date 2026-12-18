@@ -1,6 +1,6 @@
 # LLMrouter
 
-LLMrouter is an OpenAI-compatible gateway for chat and Ollama embedding requests. It routes chat requests across a configured model catalog and records observations for local self-evaluation with Ollama.
+LLMrouter is an OpenAI-compatible gateway for chat and Ollama embedding requests. It routes chat requests across a configured model catalog and records observations for self-evaluation.
 
 ## Documentação
 
@@ -135,9 +135,11 @@ alterar o catálogo anterior. Quando há mudança, o router recarrega as notas e
 memória, sem reinício. Para persistir atualizações em Docker, monte `data/`
 como volume.
 
-No mesmo ciclo, o LLM configurado em `evaluator.ollama` avalia os extratos das
-fontes e grava sugestões em `data/benchmark_research_proposals.json`. Para cada
-modelo configurado que ainda não tenha notas, o LLMrouter também faz uma busca
+No mesmo ciclo, o LLMrouter seleciona um modelo do catálogo ativo, com fallback
+entre provedores e timeout por tentativa, para avaliar os extratos das fontes
+e gravar sugestões em
+`data/benchmark_research_proposals.json`. Para cada modelo configurado que ainda
+não tenha notas, o LLMrouter também faz uma busca
 web de descoberta e entrega os resultados ao LLM para avaliação. Um alias cloud
 é convertido em um nome pesquisável: por exemplo,
 `ollama/deepseek-v4-pro:cloud` gera a consulta `deepseek v4 pro benchmark
@@ -152,6 +154,10 @@ Controle essa descoberta com
 por modelo com `LLMROUTER_BENCHMARKS__RESEARCH_INTERNET_SEARCH_MAX_RESULTS`
 (padrão: 5). Essas sugestões **nunca** alteram automaticamente as fontes, notas
 ou catálogo.
+
+O avaliador de qualidade também pode usar a seleção e o fallback do roteador
+com `LLMROUTER_EVALUATOR__USE_ROUTER=true`. Nesse modo, prompts e respostas
+são submetidos à redação de dados sensíveis antes do envio ao provedor.
 
 ### Verificação semanal dos provedores
 

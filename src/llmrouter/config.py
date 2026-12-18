@@ -177,7 +177,7 @@ class RoutingConfig(BaseModel):
 
 
 class EvaluatorOllamaConfig(BaseModel):
-    """Local Ollama model used for evaluation only."""
+    """Legacy Ollama settings and evaluator timeout/temperature."""
 
     base_url: str = "http://localhost:11434"
     api_key: str | None = None
@@ -211,6 +211,7 @@ class EvaluatorConfig(BaseModel):
     """Self-evaluation module configuration."""
 
     enabled: bool = True
+    use_router: bool = False
     db_path: str = "data/llmrouter.db"
     ollama: EvaluatorOllamaConfig = Field(default_factory=EvaluatorOllamaConfig)
     collection: EvaluatorCollectionConfig = Field(default_factory=EvaluatorCollectionConfig)
