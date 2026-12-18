@@ -263,7 +263,10 @@ def build_app(settings: Settings | None = None) -> FastAPI:
         FeedbackLoop(
             collector=collector,
             judge=QualityJudge(
-                completion=completion,
+                completion=completion if resolved_settings.evaluator.use_router else None,
+                base_url=resolved_settings.evaluator.ollama.base_url,
+                api_key=resolve_api_key(resolved_settings.evaluator.ollama, "OLLAMA_API_KEY"),
+                model=resolved_settings.evaluator.ollama.model,
                 timeout=resolved_settings.evaluator.ollama.timeout,
                 temperature=resolved_settings.evaluator.ollama.temperature,
             ),

@@ -1,6 +1,6 @@
 # LLMrouter
 
-LLMrouter is an OpenAI-compatible gateway for chat and Ollama embedding requests. It routes chat requests across a configured model catalog and records observations for self-evaluation with the configured router models.
+LLMrouter is an OpenAI-compatible gateway for chat and Ollama embedding requests. It routes chat requests across a configured model catalog and records observations for self-evaluation.
 
 ## Documentação
 
@@ -23,6 +23,7 @@ Run with API authentication:
 docker run --rm -p 12345:12345 \
   -e LLMROUTER_SERVER__API_KEY="your-secret-key" \
   -e LLMROUTER_PROVIDERS__OLLAMA__BASE_URL="http://host.docker.internal:11434" \
+  -e LLMROUTER_EVALUATOR__OLLAMA__BASE_URL="http://host.docker.internal:11434" \
   llmrouter
 ```
 
@@ -153,6 +154,10 @@ Controle essa descoberta com
 por modelo com `LLMROUTER_BENCHMARKS__RESEARCH_INTERNET_SEARCH_MAX_RESULTS`
 (padrão: 5). Essas sugestões **nunca** alteram automaticamente as fontes, notas
 ou catálogo.
+
+O avaliador de qualidade também pode usar a seleção e o fallback do roteador
+com `LLMROUTER_EVALUATOR__USE_ROUTER=true`. Nesse modo, prompts e respostas
+são submetidos à redação de dados sensíveis antes do envio ao provedor.
 
 ### Verificação semanal dos provedores
 

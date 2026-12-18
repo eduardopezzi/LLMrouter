@@ -197,6 +197,7 @@ async def test_runtime_research_and_judge_use_provider_fallback(monkeypatch, tmp
         lambda *_args: {Provider.DEEPSEEK: primary_provider, Provider.ZAI: fallback_provider},
     )
     settings = Settings()
+    settings.evaluator.use_router = True
     settings.semantic.enabled = False
     settings.semantic_cache.enabled = False
     settings.health.enabled = False
@@ -222,3 +223,57 @@ async def test_runtime_research_and_judge_use_provider_fallback(monkeypatch, tmp
         assert "[EMAIL]" in request.prompt_text
     finally:
         await app.state.proxy.close()
+
+
+@pytest.mark.asyncio
+async def test_routed_research_batches_preserve_evidence_and_model_provenance(tmp_path) -> None:
+    sources = tmp_path / "sources.yaml"
+    catalog = tmp_path / "catalog.yaml"
+    models = tmp_path / "models.yaml"
+    proposals = tmp_path / "proposals.json"
+    sources.write_text(json.dumps({"sources": [
+        {"model": f"source-{n}", "url": f"https://example.test/{n}"} for n in range(3)
+    ]}))
+    catalog.write_text(json.dumps({"models": {
+        f"source-{n}": {"benchmark_scores": {"score": n}} for n in range(3)
+    }}))
+    models.write_text(json.dumps({"models": [
+        {"name": f"new-model-{n}"} for n in range(4)
+    ]}))
+    requests = []
+
+    async def complete(request, timeout, validator):
+        requests.append(request)
+        name = f"model-{len(requests)}"
+        response = ChatResponse(
+            id=name,
+            model=name,
+            choices=[{"message": {"content": json.dumps({
+                "source_reviews": [{"reason": name}],
+                "source_proposals": [],
+                "model_proposals": [],
+            })}}],
+            usage=Usage(),
+        )
+        validator(response)
+        return response
+
+    researcher = BenchmarkResearcher(
+        proposal_path=str(proposals),
+        models_path=str(models),
+        completion=complete,
+        internet_search_enabled=False,
+    )
+    report = await researcher.research(
+        sources, catalog, fetch_source=lambda _url: _async_value("public evidence")
+    )
+    saved = json.loads(proposals.read_text())
+    assert len(requests) == 4
+    assert report.source_reviews == 4
+    assert len(saved["research_models"]) == 4
+    assert saved["source_excerpts_available"] == 3
+    assert saved["uncovered_models_checked"] == 4
+    for n in range(3):
+        assert any(f"https://example.test/{n}" in r.prompt_text for r in requests)
+    for n in range(4):
+        assert any(f"new-model-{n}" in r.prompt_text for r in requests)

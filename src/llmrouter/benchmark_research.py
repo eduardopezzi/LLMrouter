@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections.abc import Awaitable, Callable
@@ -79,22 +80,46 @@ class BenchmarkResearcher:
             search_web or self._search_web,
             enabled=self.internet_search_enabled,
         )
-        response, research_model = await self._ask_llm(
-            _research_prompt(
-                source_definitions=raw_sources,
-                source_excerpts=source_excerpts,
-                catalog=catalog,
-                uncovered_models=uncovered_models,
-                web_evidence=web_evidence,
-            )
+        prompts = _research_prompts(
+            source_definitions=raw_sources,
+            source_excerpts=source_excerpts,
+            catalog=catalog,
+            uncovered_models=uncovered_models,
+            web_evidence=web_evidence,
+            batched=self._completion is not None,
         )
-        proposal = _validated_proposal(response)
+        proposal: dict[str, Any] = {
+            "source_reviews": [],
+            "source_proposals": [],
+            "model_proposals": [],
+        }
+        research_models: list[str] = []
+        semaphore = asyncio.Semaphore(2)
+
+        async def ask(prompt: str) -> tuple[dict[str, Any], str]:
+            async with semaphore:
+                return await self._ask_llm(prompt)
+
+        if len(prompts) == 1:
+            results = [await self._ask_llm(prompts[0])]
+        else:
+            async with asyncio.TaskGroup() as group:
+                tasks = [group.create_task(ask(prompt)) for prompt in prompts]
+            results = [task.result() for task in tasks]
+
+        for response, research_model in results:
+            if research_model not in research_models:
+                research_models.append(research_model)
+            for key, entries in _validated_proposal(response).items():
+                proposal[key].extend(entries)
+        proposal = _validated_proposal(proposal)
         proposal.update(
             {
                 "schema_version": 1,
                 "status": "pending_human_review",
                 "generated_at": _timestamp(),
-                "research_model": research_model,
+                "research_model": ", ".join(research_models),
+                "research_models": research_models,
                 "source_excerpts_available": len(source_excerpts),
                 "uncovered_models_checked": len(uncovered_models),
                 "internet_search_enabled": self.internet_search_enabled,
@@ -209,6 +234,72 @@ async def _source_excerpts(
     return excerpts
 
 
+def _research_prompts(
+    *,
+    source_definitions: object,
+    source_excerpts: list[dict[str, str]],
+    catalog: dict[str, Any],
+    uncovered_models: list[dict[str, str]],
+    web_evidence: list[dict[str, Any]],
+    batched: bool,
+) -> list[str]:
+    """Keep structured model responses small while reviewing all evidence."""
+    if not batched:
+        return [_research_prompt(
+            source_definitions=source_definitions,
+            source_excerpts=source_excerpts,
+            catalog=catalog,
+            uncovered_models=uncovered_models,
+            web_evidence=web_evidence,
+        )]
+
+    prompts = []
+    sources = source_definitions if isinstance(source_definitions, list) else []
+    raw_models = catalog.get("models", {})
+    models = raw_models if isinstance(raw_models, dict) else {}
+    for start in range(0, len(sources), 2):
+        batch = sources[start:start + 2]
+        names = {
+            item["model"] for item in batch
+            if isinstance(item, dict) and isinstance(item.get("model"), str)
+        }
+        urls = {
+            item["url"] for item in batch
+            if isinstance(item, dict) and isinstance(item.get("url"), str)
+        }
+        excerpts = {item["url"]: item for item in source_excerpts if item["url"] in urls}
+        relevant_catalog = {
+            **catalog,
+            "models": {name: entry for name, entry in models.items() if name in names},
+        }
+        prompts.append(_research_prompt(
+            source_definitions=batch,
+            source_excerpts=list(excerpts.values()),
+            catalog=relevant_catalog,
+            uncovered_models=[],
+            web_evidence=[],
+        ))
+    for start in range(0, len(uncovered_models), 3):
+        batch = uncovered_models[start:start + 3]
+        names = {item["model"] for item in batch}
+        prompts.append(_research_prompt(
+            source_definitions=[],
+            source_excerpts=[],
+            catalog={**catalog, "models": {name: {} for name in models}},
+            uncovered_models=batch,
+            web_evidence=[item for item in web_evidence if item["model"] in names],
+        ))
+    if not prompts:
+        prompts.append(_research_prompt(
+            source_definitions=[],
+            source_excerpts=[],
+            catalog=catalog,
+            uncovered_models=[],
+            web_evidence=[],
+        ))
+    return prompts
+
+
 def _research_prompt(
     *,
     source_definitions: object,
@@ -234,7 +325,7 @@ official benchmark page only when the evidence is sufficient; otherwise state
 why the model remains unresolved. LangDB and other aggregators may be cited as
 discovery evidence, but are not by themselves an approved score source.
 
-Return one JSON object with exactly these list keys:
+Keep each reason concise (one sentence). Return one JSON object with exactly these list keys:
 {
   "source_reviews": [{"url":"...","assessment":"...","reason":"..."}],
   "source_proposals": [{"model":"...","url":"https://...","reason":"..."}],

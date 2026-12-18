@@ -211,6 +211,7 @@ class EvaluatorConfig(BaseModel):
     """Self-evaluation module configuration."""
 
     enabled: bool = True
+    use_router: bool = False
     db_path: str = "data/llmrouter.db"
     ollama: EvaluatorOllamaConfig = Field(default_factory=EvaluatorOllamaConfig)
     collection: EvaluatorCollectionConfig = Field(default_factory=EvaluatorCollectionConfig)
