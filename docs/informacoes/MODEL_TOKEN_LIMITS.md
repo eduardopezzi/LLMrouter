@@ -29,6 +29,8 @@ The catalog keeps two token fields:
 - Current Ollama model cards:
   - https://ollama.com/library/deepseek-v4.1-flash
   - https://ollama.com/library/mistral-large-4
+  - https://ollama.com/library/mistral-5-nano
+  - https://docs.mistral.ai/models/mistral-5-nano
   - https://ollama.com/library/qwen3.8
   - https://ollama.com/library/gemma4
 - Z.AI docs:
@@ -48,6 +50,7 @@ The catalog keeps two token fields:
 | `ollama/deepseek-v4-flash:0731-cloud` | 393216 | 1000000 | Ollama still lists the 0731 tag; 1M context and 384K provider output cap. |
 | `ollama/deepseek-v4.1-flash:cloud` | 393216 | 1000000 | Current multimodal Flash model; provider API documents 384K output and 1M context. |
 | `ollama/mistral-large-4:cloud` | 131072 | 1000000 | General-purpose multimodal model; provider output cap not separately published. |
+| `ollama/mistral-5-nano:latest` | 262144 | 1048576 | Verified on 2026-12-21. Mistral documents 256K output; Ollama tag config declares 1,048,576 positions. Disabled pending compatible local hardware. |
 | `ollama/qwen3-coder:480b-cloud` | 65536 | 262144 | Ollama/Qwen document 256K native context; Qwen recommends 65,536 output. |
 | `ollama/glm-5.2:cloud` | 131072 | 999424 | Z.AI output is 128K; Ollama tag reports 976K context. |
 | `ollama/north-mini-code-1.0` | 65536 | 262144 | Official model card documents 64K output and 256K context. |

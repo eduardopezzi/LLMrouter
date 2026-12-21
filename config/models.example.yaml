@@ -200,6 +200,23 @@ models:
     completion_cost_per_1m_tokens: 0
     cached_prompt_cost_per_1m_tokens: 0
 
+  - name: "ollama/mistral-5-nano:latest"
+    enabled: false
+    provider: "ollama"
+    model_family: "mistral-5-nano"
+    tier: 2
+    api_base: "http://localhost:11434"
+    reasoning_modes: ["low", "high", "max"]
+    roles: ["architecture", "review", "security_audit", "fix", "refactoring", "migration", "test_generation", "documentation", "summarization"]
+    priority: 17
+    rollout_percentage: 0
+    description: "Mistral 5 Nano Preview — MoE local de 95,2B parâmetros (6,7B ativos), multimodal (texto e imagem), ferramentas, coding e agentes. Download de 53–54 GB; recomendado 64 GB+ de VRAM ou memória unificada."
+    max_tokens: 262144
+    context_window: 1048576
+    prompt_cost_per_1m_tokens: 0
+    completion_cost_per_1m_tokens: 0
+    cached_prompt_cost_per_1m_tokens: 0
+
   - name: "ollama/qwen3.8:27b"
     enabled: false
     provider: "ollama"
