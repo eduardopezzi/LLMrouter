@@ -35,7 +35,7 @@ Compare em tarefas históricas com solução oculta, mesma base e orçamento. Me
 
 ## Ativação no Hermes
 
-Disponibilize as nove pastas dev-* como skills irmãs no diretório de skills do perfil. Confirme descoberta também nos filhos e acesso a skill_view. Configure no perfil um provedor compatível com a API do LLMrouter, com credenciais mantidas no host. Confira a versão e a disponibilidade do plugin oficial advanced-delegation conforme a [documentação de delegação](https://hermesagent.com/docs/user-guide/features/delegation).
+Disponibilize as nove pastas dev-* e a pasta develop como skills irmãs no diretório de skills do perfil. No Hermes, use `/develop <pedido>` para abrir o pipeline. Se preferir, envie `/develop` e descreva a tarefa na conversa. Confirme descoberta também nos filhos e acesso a skill_view. Configure no perfil um provedor compatível com a API do LLMrouter, com credenciais mantidas no host. Confira a versão e a disponibilidade do plugin oficial advanced-delegation conforme a [documentação de delegação](https://hermesagent.com/docs/user-guide/features/delegation).
 
 No perfil do coordenador, substitua o marcador de provider no [exemplo](model-map.example.yaml) pelo identificador real do gateway e mescle as opções com a configuração existente, preservando rotas alheias. Também é possível usar `hermes delegation config` nas versões compatíveis. O backend model_map afeta as delegações do perfil. Prefira um perfil dedicado quando existirem outros fluxos. O exemplo fixa candidatos para o piloto e não requer criar um perfil por papel. Para isolar credenciais e permissões por agente, avalie profile_routes.
 
